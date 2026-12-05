@@ -168,3 +168,319 @@ export const normalizeReport = (row = {}) => {
   syncStatus: 'synced'
   };
 };
+
+const isMilkLine = (line = {}) => {
+  const id = String(line.productId || '').toLocaleLowerCase('id-ID');
+  const name = String(line.productName || '').toLocaleLowerCase('id-ID');
+  return id === 'susu' || name.includes('susu');
+};
+
+const isBreadLine = (line = {}) => {
+  const id = String(line.productId || '').toLocaleLowerCase('id-ID');
+  const name = String(line.productName || '').toLocaleLowerCase('id-ID');
+  return id === 'roti' || name.includes('roti');
+};
+
+/**
+ * Compute per-report revenue and quantity breakdown for dashboard cards, charts, and activity tables.
+ */
+export const getReportBreakdown = (report = {}) => {
+  const totals = getTotals(report);
+  const lines = getProductSalesLines(report);
+
+  let susuRevenue = 0;
+  let susuQty = 0;
+  let rotiRevenue = 0;
+  let rotiQty = 0;
+  let otherRevenue = 0;
+  let otherQty = 0;
+
+  lines.forEach(line => {
+    const rev = Number(line.revenue || 0);
+    const qty = Number(line.quantity || 0);
+    if (isMilkLine(line)) {
+      susuRevenue += rev;
+      susuQty += qty;
+    } else if (isBreadLine(line)) {
+      rotiRevenue += rev;
+      rotiQty += qty;
+    } else {
+      otherRevenue += rev;
+      otherQty += qty;
+    }
+  });
+
+  // Fallback for legacy RSU-only reports where no milk line matched
+  const accounted = susuRevenue + rotiRevenue + otherRevenue;
+  if (totals.total > accounted) {
+    susuRevenue += totals.total - accounted;
+  }
+
+  return {
+    total: totals.total,
+    cash: totals.cash,
+    qris: totals.qris,
+    susuRevenue,
+    susuQty,
+    rotiRevenue,
+    rotiQty,
+    otherRevenue,
+    otherQty,
+    items: totals.items,
+  };
+};
+
+const shiftDateISO = (isoDate, deltaDays) => {
+  const d = new Date(`${isoDate}T00:00:00`);
+  d.setDate(d.getDate() + deltaDays);
+  return dateISO(d);
+};
+
+const getExtendedEndDate = (referenceDate, reports = [], maxForwardDays = 31) => {
+  const maxAllowed = shiftDateISO(referenceDate, maxForwardDays);
+  return reports.reduce((end, report) => {
+    const date = report?.tanggal;
+    if (date && date > end && date <= maxAllowed) return date;
+    return end;
+  }, referenceDate);
+};
+
+/**
+ * Resolve start and end ISO dates (inclusive) for a dashboard period filter.
+ */
+export const getPeriodRange = (period, customStart, customEnd, referenceDate = dateISO(), reports = []) => {
+  if (period === 'today') {
+    return { start: referenceDate, end: referenceDate, label: 'Hari Ini' };
+  }
+  if (period === '7d') {
+    return {
+      start: shiftDateISO(referenceDate, -6),
+      end: getExtendedEndDate(referenceDate, reports),
+      label: '7 Hari Terakhir'
+    };
+  }
+  if (period === '30d') {
+    return {
+      start: shiftDateISO(referenceDate, -29),
+      end: getExtendedEndDate(referenceDate, reports),
+      label: '30 Hari Terakhir'
+    };
+  }
+  if (period === 'month') {
+    const ref = new Date(`${referenceDate}T00:00:00`);
+    const monthStart = dateISO(new Date(ref.getFullYear(), ref.getMonth(), 1));
+    const monthPrefix = referenceDate.slice(0, 7);
+    const monthEnd = reports.reduce((end, report) => {
+      const date = report?.tanggal;
+      if (date && date.startsWith(monthPrefix) && date > end) return date;
+      return end;
+    }, referenceDate);
+    return { start: monthStart, end: monthEnd, label: 'Bulan Ini' };
+  }
+  const start = customStart || referenceDate;
+  const end = customEnd || start;
+  return start <= end
+    ? { start, end, label: start === end ? formatDate(start) : `${formatDate(start)} – ${formatDate(end)}` }
+    : { start: end, end: start, label: `${formatDate(end)} – ${formatDate(start)}` };
+};
+
+/**
+ * Aggregate reports into a continuous daily series between startDate and endDate (inclusive).
+ */
+export const buildSalesSeries = (reports = [], startDate, endDate) => {
+  if (!startDate || !endDate || startDate > endDate) return [];
+
+  const byDate = new Map();
+  reports.forEach(report => {
+    const key = report.tanggal;
+    if (!key || key < startDate || key > endDate) return;
+    const b = getReportBreakdown(report);
+    const prev = byDate.get(key) || {
+      total: 0, susu: 0, susuQty: 0, roti: 0, rotiQty: 0,
+      other: 0, cash: 0, qris: 0, transactions: 0,
+    };
+    prev.total += b.total;
+    prev.susu += b.susuRevenue;
+    prev.susuQty += b.susuQty;
+    prev.roti += b.rotiRevenue;
+    prev.rotiQty += b.rotiQty;
+    prev.other += b.otherRevenue;
+    prev.cash += b.cash;
+    prev.qris += b.qris;
+    prev.transactions += 1;
+    byDate.set(key, prev);
+  });
+
+  const series = [];
+  const cursor = new Date(`${startDate}T00:00:00`);
+  const end = new Date(`${endDate}T00:00:00`);
+  const shortFmt = new Intl.DateTimeFormat('id-ID', { day: 'numeric', month: 'short' });
+  const fullFmt = new Intl.DateTimeFormat('id-ID', { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric' });
+  let guard = 0;
+
+  while (cursor <= end && guard < 366) {
+    const key = dateISO(cursor);
+    const agg = byDate.get(key) || {
+      total: 0, susu: 0, susuQty: 0, roti: 0, rotiQty: 0,
+      other: 0, cash: 0, qris: 0, transactions: 0,
+    };
+    series.push({
+      date: key,
+      shortDate: shortFmt.format(cursor),
+      dayNumber: String(cursor.getDate()),
+      fullDate: fullFmt.format(cursor),
+      ...agg,
+    });
+    cursor.setDate(cursor.getDate() + 1);
+    guard += 1;
+  }
+
+  return series;
+};
+
+/**
+ * Summarize an array of reports for the 4 dashboard KPI cards.
+ */
+export const summarizeReports = (reports = []) => reports.reduce((acc, report) => {
+  const b = getReportBreakdown(report);
+  acc.totalSales += b.total;
+  acc.susuSales += b.susuRevenue;
+  acc.susuQty += b.susuQty;
+  acc.rotiSales += b.rotiRevenue;
+  acc.rotiQty += b.rotiQty;
+  acc.otherSales += b.otherRevenue;
+  acc.cashSales += b.cash;
+  acc.qrisSales += b.qris;
+  acc.transactionCount += 1;
+  return acc;
+}, {
+  totalSales: 0,
+  susuSales: 0,
+  susuQty: 0,
+  rotiSales: 0,
+  rotiQty: 0,
+  otherSales: 0,
+  cashSales: 0,
+  qrisSales: 0,
+  transactionCount: 0,
+});
+
+export const DEFAULT_PAYROLL_SETTINGS = {
+  dailySalary: 30000,
+  mealAllowance: 7000,
+  bonusPerBottle: 500,
+};
+
+const toNonNegativeInt = (value, fallback) => {
+  if (value === '' || value === null || value === undefined) return fallback;
+  const num = Number(value);
+  return Number.isFinite(num) && num >= 0 ? Math.trunc(num) : fallback;
+};
+
+export const normalizePayrollSettings = (settings = {}) => ({
+  dailySalary: toNonNegativeInt(settings?.dailySalary, DEFAULT_PAYROLL_SETTINGS.dailySalary),
+  mealAllowance: toNonNegativeInt(settings?.mealAllowance, DEFAULT_PAYROLL_SETTINGS.mealAllowance),
+  bonusPerBottle: toNonNegativeInt(settings?.bonusPerBottle, DEFAULT_PAYROLL_SETTINGS.bonusPerBottle),
+});
+
+export const reportMatchesEmployee = (report = {}, employee = {}) => {
+  const empId = String(employee.id || '').trim();
+  const empName = String(employee.name || '').trim().toLocaleLowerCase('id-ID');
+  const ids = Array.isArray(report.employeeIds) ? report.employeeIds : [];
+  const names = Array.isArray(report.employeeNames) ? report.employeeNames : [];
+  if (empId && ids.includes(empId)) return true;
+  if (!empName) return false;
+  return names.some(name => String(name || '').trim().toLocaleLowerCase('id-ID') === empName);
+};
+
+/**
+ * Calculate automatic daily salary, meal allowance, and per-bottle bonus for an employee.
+ */
+export const calculateEmployeePayroll = ({
+  employee,
+  reports = [],
+  startDate = '',
+  endDate = '',
+  settings = DEFAULT_PAYROLL_SETTINGS,
+}) => {
+  const rates = normalizePayrollSettings(settings);
+  const daysMap = new Map();
+
+  reports.forEach(report => {
+    const tanggal = report?.tanggal || '';
+    if (!tanggal) return;
+    if (startDate && tanggal < startDate) return;
+    if (endDate && tanggal > endDate) return;
+    if (!reportMatchesEmployee(report, employee)) return;
+
+    const bottles = Math.max(0, Number(getReportBreakdown(report).susuQty || 0));
+    const prev = daysMap.get(tanggal) || { date: tanggal, reportCount: 0, bottlesSold: 0 };
+    prev.reportCount += 1;
+    prev.bottlesSold += bottles;
+    daysMap.set(tanggal, prev);
+  });
+
+  const dailyDetails = [...daysMap.values()].sort((a, b) => b.date.localeCompare(a.date));
+  const workDays = dailyDetails.length;
+  const reportCount = dailyDetails.reduce((sum, day) => sum + day.reportCount, 0);
+  const bottlesSold = dailyDetails.reduce((sum, day) => sum + day.bottlesSold, 0);
+
+  const baseSalary = workDays * rates.dailySalary;
+  const mealTotal = workDays * rates.mealAllowance;
+  const bonusTotal = bottlesSold * rates.bonusPerBottle;
+  const totalSalary = baseSalary + mealTotal + bonusTotal;
+
+  return {
+    employee,
+    workDays,
+    reportCount,
+    bottlesSold,
+    baseSalary,
+    mealTotal,
+    bonusTotal,
+    totalSalary,
+    dailyDetails,
+    rates,
+  };
+};
+
+export const downloadPayrollCsv = (payrolls = [], periodLabel = '', filename = 'gaji-karyawan.csv') => {
+  const headers = [
+    'Periode',
+    'Karyawan',
+    'Hari Kerja',
+    'Jumlah Laporan',
+    'Botol Terjual',
+    'Gaji Harian (Rp)',
+    'Total Gaji Harian (Rp)',
+    'Upah Makan/Hari (Rp)',
+    'Total Upah Makan (Rp)',
+    'Bonus/Botol (Rp)',
+    'Total Bonus (Rp)',
+    'Total Gaji (Rp)',
+  ];
+  const values = payrolls.map(item => [
+    periodLabel,
+    item.employee?.name || '',
+    item.workDays,
+    item.reportCount,
+    item.bottlesSold,
+    item.rates.dailySalary,
+    item.baseSalary,
+    item.rates.mealAllowance,
+    item.mealTotal,
+    item.rates.bonusPerBottle,
+    item.bonusTotal,
+    item.totalSalary,
+  ]);
+  const csv = [headers, ...values]
+    .map(row => row.map(v => `"${String(v ?? '').replaceAll('"', '""')}"`).join(','))
+    .join('\r\n');
+  const blob = new Blob(['\ufeff', csv], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+};

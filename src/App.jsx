@@ -1,12 +1,13 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle, CalendarDays, Check, CheckCircle2,
-  ChevronLeft, ChevronRight, CircleDollarSign, ClipboardList, Cloud,
-  CloudDownload, CloudUpload, Coffee, Download, FileSpreadsheet,
+  ChevronLeft, ChevronRight, ClipboardList, Cloud,
+  CloudDownload, CloudUpload, Download, FileSpreadsheet,
   LayoutDashboard, Milk, Moon, Plus, RefreshCw, ShieldCheck, Sun,
-  TrendingUp, Wifi, WifiOff, X, Pencil, Trash2, Monitor, Database,
+  Wifi, WifiOff, X, Pencil, Trash2, Monitor, Database,
   CircleHelp, Users, UserPlus, UserCheck, UserX, Package
 } from 'lucide-react';
+import Dashboard from './components/Dashboard.jsx';
 import {
   compactRupiah, createReportId, dateISO, downloadCsv, formatDate,
   getTotals, getProductSalesLines, normalizeReport, rupiah
@@ -68,8 +69,38 @@ function Modal({ title, subtitle, onClose, children, wide = false }) {
   return <div className="modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}><div className={`modal ${wide ? 'wide' : ''}`}><div className="modal-head"><div><h2>{title}</h2>{subtitle && <p>{subtitle}</p>}</div><button className="icon-button" onClick={onClose}><X size={18}/></button></div>{children}</div></div>;
 }
 
+function normalizeDecimalInput(raw) {
+  const cleaned = String(raw ?? '').replace(/,/g, '.').replace(/[^\d.]/g, '');
+  const dotIndex = cleaned.indexOf('.');
+  const singleDot = dotIndex === -1
+    ? cleaned
+    : `${cleaned.slice(0, dotIndex + 1)}${cleaned.slice(dotIndex + 1).replace(/\./g, '')}`;
+  const withLeadingZero = singleDot.startsWith('.') ? `0${singleDot}` : singleDot;
+  return withLeadingZero.replace(/^0+(?=\d)/, '');
+}
+
 function ReportField({ label, field, value, onChange, type = 'number', suffix, min = 0, step = '1' }) {
-  return <label className="field"><span>{label}</span><div className="input-wrap"><input type={type} min={min} step={step} inputMode={type === 'number' ? 'decimal' : undefined} value={value ?? ''} onChange={event => onChange(field, event.target.value)} /></div>{suffix && <small>{suffix}</small>}</label>;
+  const isNumber = type === 'number';
+  const handleFocus = event => {
+    if (isNumber) event.target.select();
+  };
+  const handleMouseUp = event => {
+    if (isNumber && event.target.value === '0') event.target.select();
+  };
+  const handleBlur = () => {
+    if (!isNumber) return;
+    if (value === '' || value === null || value === undefined || value === '0.') {
+      onChange(field, 0);
+      return;
+    }
+    const parsed = Number(value);
+    onChange(field, Number.isFinite(parsed) ? parsed : 0);
+  };
+  const handleChange = event => {
+    const raw = event.target.value;
+    onChange(field, isNumber ? normalizeDecimalInput(raw) : raw);
+  };
+  return <label className="field"><span>{label}</span><div className="input-wrap"><input type={isNumber ? 'text' : type} min={isNumber ? undefined : min} step={isNumber ? undefined : step} inputMode={isNumber ? 'decimal' : undefined} value={value ?? ''} onFocus={handleFocus} onMouseUp={handleMouseUp} onBlur={handleBlur} onChange={handleChange} /></div>{suffix && <small>{suffix}</small>}</label>;
 }
 
 function seedProductSales(initial = {}, products = []) {
@@ -216,14 +247,13 @@ function App() {
   const [data, setData] = useState({ reports: [], products: DEFAULT_PRODUCTS, employees: [], demo: false });
   const [page, setPage] = useState('dashboard');
   const [calendarMonth, setCalendarMonth] = useState(() => dateISO().slice(0, 7));
-  const [selectedReportDate, setSelectedReportDate] = useState(dateISO());
+  const [selectedReportDate, setSelectedReportDate] = useState(null);
   const [loading, setLoading] = useState(true);
   const [modal, setModal] = useState(null);
   const [toast, setToast] = useState('');
   const [config, setConfig] = useState({ baseUrl: '', token: '' });
   const [connection, setConnection] = useState('not-configured');
   const [busy, setBusy] = useState(false);
-  const [chartRange, setChartRange] = useState('7');
   const [themeMode, setThemeMode] = useState(() => localStorage.getItem('sususiblek-theme') === 'dark' ? 'dark' : 'light');
 
   useEffect(() => {
@@ -302,12 +332,6 @@ function App() {
   };
 
   const reports = useMemo(() => [...(data.reports || [])].sort((a, b) => b.tanggal.localeCompare(a.tanggal) || Number(b.createdAt || 0) - Number(a.createdAt || 0)), [data.reports]);
-  const today = dateISO();
-  const month = today.slice(0, 7);
-  const todayReports = reports.filter(report => report.tanggal === today);
-  const monthReports = reports.filter(report => report.tanggal?.startsWith(month));
-  const totalToday = todayReports.reduce((sum, report) => sum + getTotals(report).total, 0);
-  const totalMonth = monthReports.reduce((sum, report) => sum + getTotals(report).total, 0);
   const pending = reports.filter(report => report.syncStatus !== 'synced' && report.source !== 'demo').length;
 
   const updateReport = async record => {
@@ -324,6 +348,12 @@ function App() {
       ? reports.map(item => item.id === editingId ? normalized : item)
       : [normalized, ...reports.filter(item => item.source !== 'demo')];
     await persist({ ...data, reports: nextReports, demo: false });
+    if (!editingId && selectedReportDate && selectedReportDate !== normalized.tanggal) {
+      setSelectedReportDate(null);
+    }
+    if (normalized.tanggal) {
+      setCalendarMonth(normalized.tanggal.slice(0, 7));
+    }
     setModal(null);
     showToast('Laporan berhasil disimpan di komputer ini.');
   };
@@ -457,14 +487,23 @@ function App() {
       </header>
       <div className="content">
         {data.demo && <div className="demo-banner"><div><AlertCircle size={17}/><span><strong>Mode pratinjau:</strong> dashboard berisi data contoh, belum menerima data Android.</span></div><button onClick={resetDemo}>Hapus data contoh</button></div>}
-        {page === 'dashboard' && <Dashboard reports={reports} totalToday={totalToday} totalMonth={totalMonth} onAdd={openNewReport} chartRange={chartRange} setChartRange={setChartRange}/>}
+        {page === 'dashboard' && <Dashboard
+          reports={reports}
+          onAdd={openNewReport}
+          onEdit={openEditReport}
+          onNavigateReports={targetDate => {
+            if (targetDate) setCalendarMonth(targetDate.slice(0, 7));
+            setSelectedReportDate(targetDate);
+            setPage('reports');
+          }}
+          themeMode={themeMode}
+        />}
         {page === 'reports' && <SalesReportsPage
           reports={reports}
           calendarMonth={calendarMonth}
           setCalendarMonth={setCalendarMonth}
           selectedDate={selectedReportDate}
           setSelectedDate={setSelectedReportDate}
-          onAdd={openNewReport}
           onEdit={openEditReport}
           onDelete={deleteReport}
         />}
@@ -495,82 +534,8 @@ function App() {
   </div>;
 }
 
-function getProductSummary(reports) {
-  const summary = new Map();
-  reports.forEach(report => {
-    getProductSalesLines(report).forEach(line => {
-      if (!line.quantity && !line.revenue) return;
-      const id = line.productId || line.productName;
-      const current = summary.get(id) || { id, name: line.productName, unit: line.unit, quantity: 0, revenue: 0 };
-      current.quantity += Number(line.quantity || 0);
-      current.revenue += Number(line.revenue || 0);
-      summary.set(id, current);
-    });
-  });
-  return [...summary.values()].sort((a, b) => b.revenue - a.revenue);
-}
-
-function Dashboard({ reports, totalToday, totalMonth, onAdd, chartRange, setChartRange }) {
-  const chartRows = getLastDays(reports, Number(chartRange));
-  const chartReports = reports.filter(report => chartRows.some(row => row.date === report.tanggal));
-  const totalPeriod = chartRows.reduce((sum, row) => sum + row.total, 0);
-  const max = Math.max(1, ...chartRows.map(row => row.total));
-  const periodTotals = chartReports.reduce((summary, report) => {
-    const totals = getTotals(report);
-    summary.cash += totals.cash;
-    summary.qris += totals.qris;
-    return summary;
-  }, { cash: 0, qris: 0 });
-  const productSummary = getProductSummary(chartReports);
-  const highestProduct = productSummary[0];
-  const formatDay = row => new Intl.DateTimeFormat('id-ID', { day: 'numeric', month: 'short' }).format(new Date(`${row.date}T00:00:00`));
-  return <>
-    <SectionHeading eyebrow="RINGKASAN" title="Ringkasan penjualan" description="Pantau pendapatan, produk terjual, dan aktivitas penjualan Susu Siblek." action={<button className="btn btn-primary" onClick={onAdd}><Plus size={17}/> Tambah laporan</button>}/>
-    <div className="metric-grid three">
-      <MetricCard icon={CircleDollarSign} tone="blue" label="Penjualan hari ini" value={rupiah(totalToday)} foot="Total seluruh laporan hari ini"/>
-      <MetricCard icon={TrendingUp} tone="green" label="Penjualan bulan ini" value={compactRupiah(totalMonth)} foot="Akumulasi bulan berjalan"/>
-      <MetricCard icon={ClipboardList} tone="purple" label="Total laporan" value={reports.length.toLocaleString('id-ID')} foot="Semua tanggal tersimpan"/>
-    </div>
-    <section className="panel chart-panel dashboard-simple-chart">
-      <div className="panel-head"><div><h2>Grafik penjualan</h2><p>Pergerakan pendapatan harian dari laporan tersimpan</p></div><div className="chart-range-switch"><button className={chartRange === '7' ? 'active' : ''} onClick={() => setChartRange('7')}>7 hari</button><button className={chartRange === '30' ? 'active' : ''} onClick={() => setChartRange('30')}>30 hari</button></div></div>
-      <div className="chart-summary-row"><div className="chart-total"><strong>{compactRupiah(totalPeriod)}</strong><span>Total periode</span></div><div className="chart-insights"><span>Cash <strong>{compactRupiah(periodTotals.cash)}</strong></span><span>QRIS <strong>{compactRupiah(periodTotals.qris)}</strong></span></div></div>
-      <div className={`bar-chart ${chartRange === '30' ? 'long-range-chart' : ''}`}>{chartRows.map(row => <div className="bar-column" key={row.date} title={`${formatDay(row)}: ${rupiah(row.total)}`}><div className="bar-value">{row.total && chartRange === '7' ? compactRupiah(row.total) : ''}</div><div className="bar-track"><div className={`bar ${row.date === dateISO() ? 'today' : ''}`} style={{ height: `${Math.max(row.total ? 7 : 0, (row.total / max) * 100)}%` }}/></div><span>{chartRange === '30' ? new Date(`${row.date}T00:00:00`).getDate() : formatDay(row)}</span></div>)}</div>
-      <div className="chart-legend"><i/> Pendapatan harian <span className="chart-hint">Pilih batang untuk membaca detail melalui tanggal laporan di menu Penjualan.</span></div>
-    </section>
-    <div className="dashboard-detail-grid">
-      <section className="panel detail-panel">
-        <div className="panel-head"><div><h2>Rincian produk terjual</h2><p>Jumlah dan pendapatan pada periode grafik</p></div><Pill tone="blue">{productSummary.length} produk</Pill></div>
-        {productSummary.length ? <div className="product-performance-list">{productSummary.map(product => <div className="product-performance-row" key={product.id}><div className="product-performance-meta"><strong>{product.name}</strong><span>{product.quantity.toLocaleString('id-ID')} {product.unit} terjual</span></div><strong>{rupiah(product.revenue)}</strong><div className="product-performance-track"><i style={{ width: `${Math.max(2, product.revenue / Math.max(1, highestProduct?.revenue || 1) * 100)}%` }}/></div></div>)}</div> : <EmptyState icon={Package} title="Belum ada produk terjual" text="Rincian produk akan muncul setelah laporan penjualan disimpan."/>}
-      </section>
-      <section className="panel detail-panel payment-detail-panel">
-        <div className="panel-head"><div><h2>Metode pembayaran</h2><p>Komposisi dari periode grafik</p></div></div>
-        <div className="payment-detail-total">{rupiah(totalPeriod)}</div>
-        <div className="payment-detail-bar"><i style={{ width: `${totalPeriod ? periodTotals.cash / totalPeriod * 100 : 0}%` }}/><b style={{ width: `${totalPeriod ? periodTotals.qris / totalPeriod * 100 : 0}%` }}/></div>
-        <div className="payment-detail-rows"><div><span><i className="cash-dot"/> Cash</span><strong>{rupiah(periodTotals.cash)}</strong></div><div><span><i className="qris-dot"/> QRIS</span><strong>{rupiah(periodTotals.qris)}</strong></div></div>
-        <div className="payment-detail-foot">Produk terlaris: <strong>{highestProduct?.name || 'Belum tersedia'}</strong></div>
-      </section>
-    </div>
-  </>;
-}
-
-function MetricCard({ icon, tone, label, value, foot }) {
-  const Icon = icon;
-  return <div className="metric-card"><div className="metric-top"><IconBox icon={Icon} tone={tone}/></div><span className="metric-label">{label}</span><strong className="metric-value">{value}</strong><span className="metric-foot">{foot}</span></div>;
-}
-
-function getLastDays(reports, count) {
-  const totalsByDate = new Map();
-  reports.forEach(report => totalsByDate.set(report.tanggal, (totalsByDate.get(report.tanggal) || 0) + getTotals(report).total));
-  return Array.from({ length: count }, (_, index) => {
-    const date = new Date();
-    date.setDate(date.getDate() - (count - index - 1));
-    const key = dateISO(date);
-    return { date: key, total: totalsByDate.get(key) || 0 };
-  });
-}
-
 function ReportTable({ rows, onEdit, onDelete }) {
-  if (!rows.length) return <EmptyState title="Belum ada laporan" text="Tambahkan laporan penjualan untuk tanggal yang dipilih."/>;
+  if (!rows.length) return <EmptyState title="Belum ada laporan" text="Belum ada laporan penjualan untuk tanggal yang dipilih. Tambahkan laporan melalui menu Beranda."/>;
   return <div className="table-scroll"><table className="data-table"><thead><tr><th>TANGGAL</th><th>KARYAWAN</th><th>PRODUK TERJUAL</th><th>PENDAPATAN</th><th>STATUS</th><th/></tr></thead><tbody>{rows.map(report => {
     const totals = getTotals(report);
     const lines = getProductSalesLines(report).filter(line => line.quantity > 0 || line.revenue > 0);
@@ -585,7 +550,7 @@ function ReportTable({ rows, onEdit, onDelete }) {
   })}</tbody></table></div>;
 }
 
-function SalesReportsPage({ reports, calendarMonth, setCalendarMonth, selectedDate, setSelectedDate, onAdd, onEdit, onDelete }) {
+function SalesReportsPage({ reports, calendarMonth, setCalendarMonth, selectedDate, setSelectedDate, onEdit, onDelete }) {
   const reportCounts = new Map();
   reports.forEach(report => reportCounts.set(report.tanggal, (reportCounts.get(report.tanggal) || 0) + 1));
   const [year, monthNumber] = calendarMonth.split('-').map(Number);
@@ -614,7 +579,7 @@ function SalesReportsPage({ reports, calendarMonth, setCalendarMonth, selectedDa
   const selectedLabel = selectedDate ? formatDate(selectedDate) : 'Semua tanggal';
 
   return <>
-    <SectionHeading eyebrow="DATA PENJUALAN" title="Penjualan" description="Pilih tanggal untuk melihat, mengubah, atau menghapus laporan." action={<button className="btn btn-primary" onClick={onAdd}><Plus size={17}/> Tambah laporan</button>}/>
+    <SectionHeading eyebrow="DATA PENJUALAN" title="Penjualan" description="Pilih tanggal untuk melihat, mengubah, atau menghapus laporan."/>
     <div className="report-calendar-layout">
       <section className="panel calendar-panel">
         <div className="calendar-header"><div><span className="calendar-eyebrow">PILIH TANGGAL</span><h2>{monthLabel}</h2></div><div className="calendar-controls"><button className="icon-button" title="Bulan sebelumnya" onClick={() => shiftMonth(-1)}><ChevronLeft size={17}/></button><button className="icon-button" title="Bulan berikutnya" onClick={() => shiftMonth(1)}><ChevronRight size={17}/></button></div></div>
