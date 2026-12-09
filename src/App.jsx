@@ -1,11 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle, CalendarDays, Check, CheckCircle2,
-  ChevronLeft, ChevronRight, ClipboardList, Cloud,
-  CloudDownload, CloudUpload, Download, FileSpreadsheet,
-  LayoutDashboard, Milk, Moon, Plus, RefreshCw, ShieldCheck, Sun,
-  Wifi, WifiOff, X, Pencil, Trash2, Monitor, Database,
-  CircleHelp, Users, UserPlus, UserCheck, UserX, Package
+  ChevronLeft, ChevronRight, ClipboardList,
+  Download, FileSpreadsheet,
+  LayoutDashboard, Milk, Plus, ShieldCheck,
+  Wifi, WifiOff, X, Pencil, Trash2, Monitor,
+  Users, UserPlus, UserCheck, UserX, Package
 } from 'lucide-react';
 import Dashboard from './components/Dashboard.jsx';
 import {
@@ -17,11 +17,6 @@ const NAV = [
   { id: 'dashboard', label: 'Beranda', icon: LayoutDashboard },
   { id: 'reports', label: 'Laporan', icon: ClipboardList },
   { id: 'settings', label: 'Produk dan Karyawan', icon: Monitor }
-];
-
-const THEME_OPTIONS = [
-  { id: 'light', label: 'Terang', icon: Sun, desc: 'Tampilan cerah' },
-  { id: 'dark', label: 'Gelap', icon: Moon, desc: 'Tampilan gelap' }
 ];
 
 const DEFAULT_PRODUCTS = [
@@ -508,18 +503,6 @@ function App() {
           onDelete={deleteReport}
         />}
         {page === 'settings' && <SettingsPage
-          config={config}
-          setConfig={setConfig}
-          connection={connection}
-          busy={busy}
-          onSave={saveConnection}
-          onTest={runConnectionTest}
-          onPush={pushReports}
-          onPull={pullReports}
-          pending={pending}
-          reportsCount={reports.length}
-          themeMode={themeMode}
-          setThemeMode={setThemeMode}
           products={data.products || DEFAULT_PRODUCTS}
           onSaveProducts={saveProducts}
           employees={data.employees || []}
@@ -536,21 +519,62 @@ function App() {
 
 function ReportTable({ rows, onEdit, onDelete }) {
   if (!rows.length) return <EmptyState title="Belum ada laporan" text="Belum ada laporan penjualan untuk tanggal yang dipilih. Tambahkan laporan melalui menu Beranda."/>;
-  return <div className="table-scroll"><table className="data-table"><thead><tr><th>TANGGAL</th><th>KARYAWAN</th><th>PRODUK TERJUAL</th><th>PENDAPATAN</th><th>STATUS</th><th/></tr></thead><tbody>{rows.map(report => {
+  return <div className="table-scroll"><table className="data-table"><thead><tr><th>AKSI</th><th>TANGGAL</th><th>KARYAWAN</th><th>PRODUK TERJUAL</th><th>PENDAPATAN</th></tr></thead><tbody>{rows.map(report => {
     const totals = getTotals(report);
     const lines = getProductSalesLines(report).filter(line => line.quantity > 0 || line.revenue > 0);
     return <tr key={report.id || `${report.tanggal}-${report.createdAt || 0}`}>
+      <td>
+        <div className="row-actions" style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+          <button
+            className="icon-button"
+            title="Ubah laporan"
+            onClick={() => onEdit?.(report)}
+            style={{
+              width: '38px',
+              height: '38px',
+              borderRadius: '10px',
+              background: 'rgba(59, 130, 246, 0.14)',
+              border: '1px solid rgba(59, 130, 246, 0.35)',
+              color: '#3b82f6',
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center'
+            }}
+          >
+            <Pencil size={18}/>
+          </button>
+          {onDelete && (
+            <button
+              className="icon-button danger"
+              title="Hapus laporan"
+              onClick={() => onDelete(report)}
+              style={{
+                width: '38px',
+                height: '38px',
+                borderRadius: '10px',
+                background: 'rgba(239, 68, 68, 0.14)',
+                border: '1px solid rgba(239, 68, 68, 0.35)',
+                color: '#ef4444',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center'
+              }}
+            >
+              <Trash2 size={18}/>
+            </button>
+          )}
+        </div>
+      </td>
       <td><strong>{formatDate(report.tanggal)}</strong><small>{report.tanggal}{report.createdAt ? ` · ${new Intl.DateTimeFormat('id-ID', { hour: '2-digit', minute: '2-digit' }).format(new Date(report.createdAt))}` : ''}</small></td>
       <td><span className="employee-table-names">{(report.employeeNames || []).join(', ') || '—'}</span></td>
       <td><span>{lines.length ? lines.map(line => `${line.productName} ${line.quantity} ${line.unit}`).join(' · ') : 'Belum ada penjualan'}</span><small>{lines.length} jenis produk</small></td>
       <td><strong className="amount">{rupiah(totals.total)}</strong><small>Cash {compactRupiah(totals.cash)} · QRIS {compactRupiah(totals.qris)}</small></td>
-      <td><Pill tone={report.syncStatus === 'synced' ? 'green' : report.source === 'demo' ? 'orange' : 'blue'}>{report.source === 'demo' ? 'Contoh' : report.syncStatus === 'synced' ? 'Tersinkron' : report.source === 'android' ? 'Android · Lokal' : 'Windows · Lokal'}</Pill></td>
-      <td><div className="row-actions"><button className="icon-button small-action" title="Ubah laporan" onClick={() => onEdit?.(report)}><Pencil size={15}/></button>{onDelete && <button className="icon-button small-action danger" title="Hapus laporan" onClick={() => onDelete(report)}><Trash2 size={15}/></button>}</div></td>
     </tr>;
   })}</tbody></table></div>;
 }
 
 function SalesReportsPage({ reports, calendarMonth, setCalendarMonth, selectedDate, setSelectedDate, onEdit, onDelete }) {
+  const [filterMode, setFilterMode] = useState('all'); // 'all' | 'month' | 'date'
   const reportCounts = new Map();
   reports.forEach(report => reportCounts.set(report.tanggal, (reportCounts.get(report.tanggal) || 0) + 1));
   const [year, monthNumber] = calendarMonth.split('-').map(Number);
@@ -561,28 +585,97 @@ function SalesReportsPage({ reports, calendarMonth, setCalendarMonth, selectedDa
   const calendarCells = [...Array.from({ length: firstWeekday }, () => null), ...Array.from({ length: daysInMonth }, (_, index) => index + 1)];
   while (calendarCells.length % 7 !== 0) calendarCells.push(null);
 
+  const monthNames = Array.from({ length: 12 }, (_, idx) => ({
+    value: idx + 1,
+    label: new Intl.DateTimeFormat('id-ID', { month: 'long' }).format(new Date(2026, idx, 1))
+  }));
+  const currentYear = new Date().getFullYear();
+  const reportYears = reports.map(r => Number((r.tanggal || '').slice(0, 4))).filter(Boolean);
+  const minYear = Math.min(currentYear - 3, year - 2, ...reportYears);
+  const maxYear = Math.max(currentYear + 3, year + 2, ...reportYears);
+  const yearOptions = Array.from({ length: maxYear - minYear + 1 }, (_, i) => minYear + i);
+
+  const handleMonthYearChange = (nextYear, nextMonth) => {
+    const formatted = `${nextYear}-${String(nextMonth).padStart(2, '0')}`;
+    setCalendarMonth(formatted);
+    setSelectedDate(null);
+    setFilterMode('month');
+  };
+
   const shiftMonth = delta => {
     const next = new Date(year, monthNumber - 1 + delta, 1);
-    setCalendarMonth(`${next.getFullYear()}-${String(next.getMonth() + 1).padStart(2, '0')}`);
-    setSelectedDate(null);
+    handleMonthYearChange(next.getFullYear(), next.getMonth() + 1);
   };
   const selectToday = () => {
     const currentDate = dateISO();
     setCalendarMonth(currentDate.slice(0, 7));
     setSelectedDate(currentDate);
+    setFilterMode('date');
   };
-  const filtered = selectedDate ? reports.filter(report => report.tanggal === selectedDate) : reports;
+  const selectDay = date => {
+    setSelectedDate(date);
+    setFilterMode('date');
+  };
+  const selectCurrentMonth = () => {
+    setSelectedDate(null);
+    setFilterMode('month');
+  };
+  const selectAllDates = () => {
+    setSelectedDate(null);
+    setFilterMode('all');
+  };
+
+  const filtered = selectedDate
+    ? reports.filter(report => report.tanggal === selectedDate)
+    : filterMode === 'month'
+      ? reports.filter(report => (report.tanggal || '').startsWith(calendarMonth))
+      : reports;
+
   const total = filtered.reduce((sum, report) => sum + getTotals(report).total, 0);
   const cash = filtered.reduce((sum, report) => sum + getTotals(report).cash, 0);
   const qris = filtered.reduce((sum, report) => sum + getTotals(report).qris, 0);
-  const exportName = selectedDate ? `penjualan-${selectedDate}.csv` : 'penjualan-semua-tanggal.csv';
-  const selectedLabel = selectedDate ? formatDate(selectedDate) : 'Semua tanggal';
+  const exportName = selectedDate
+    ? `penjualan-${selectedDate}.csv`
+    : filterMode === 'month'
+      ? `penjualan-${calendarMonth}.csv`
+      : 'penjualan-semua-tanggal.csv';
+  const selectedLabel = selectedDate
+    ? formatDate(selectedDate)
+    : filterMode === 'month'
+      ? `Bulan ${monthLabel}`
+      : 'Semua tanggal';
 
   return <>
-    <SectionHeading eyebrow="DATA PENJUALAN" title="Penjualan" description="Pilih tanggal untuk melihat, mengubah, atau menghapus laporan."/>
+    <SectionHeading eyebrow="DATA PENJUALAN" title="Penjualan" description="Pilih tanggal, bulan, atau tahun untuk melihat, mengubah, atau menghapus laporan."/>
     <div className="report-calendar-layout">
       <section className="panel calendar-panel">
-        <div className="calendar-header"><div><span className="calendar-eyebrow">PILIH TANGGAL</span><h2>{monthLabel}</h2></div><div className="calendar-controls"><button className="icon-button" title="Bulan sebelumnya" onClick={() => shiftMonth(-1)}><ChevronLeft size={17}/></button><button className="icon-button" title="Bulan berikutnya" onClick={() => shiftMonth(1)}><ChevronRight size={17}/></button></div></div>
+        <div className="calendar-header">
+          <div>
+            <span className="calendar-eyebrow">PILIH TANGGAL</span>
+            <div style={{ display: 'flex', gap: '6px', alignItems: 'center', marginTop: '4px', flexWrap: 'wrap' }}>
+              <select
+                aria-label="Pilih bulan"
+                value={monthNumber}
+                onChange={e => handleMonthYearChange(year, Number(e.target.value))}
+                style={{ fontSize: '1rem', fontWeight: 700, padding: '4px 8px', borderRadius: '8px', border: '1px solid var(--border, rgba(255,255,255,0.14))', background: 'var(--surface-2, rgba(255,255,255,0.06))', color: 'inherit', cursor: 'pointer' }}
+              >
+                {monthNames.map(m => <option key={m.value} value={m.value} style={{ color: '#111' }}>{m.label}</option>)}
+              </select>
+              <select
+                aria-label="Pilih tahun"
+                value={year}
+                onChange={e => handleMonthYearChange(Number(e.target.value), monthNumber)}
+                style={{ fontSize: '1rem', fontWeight: 700, padding: '4px 8px', borderRadius: '8px', border: '1px solid var(--border, rgba(255,255,255,0.14))', background: 'var(--surface-2, rgba(255,255,255,0.06))', color: 'inherit', cursor: 'pointer' }}
+              >
+                {yearOptions.map(y => <option key={y} value={y} style={{ color: '#111' }}>{y}</option>)}
+              </select>
+            </div>
+          </div>
+          <div className="calendar-controls">
+            <button className="icon-button" title="Bulan sebelumnya" onClick={() => shiftMonth(-1)}><ChevronLeft size={17}/></button>
+            <button className="icon-button" title="Bulan berikutnya" onClick={() => shiftMonth(1)}><ChevronRight size={17}/></button>
+          </div>
+        </div>
         <div className="calendar-weekdays">{['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min'].map(day => <span key={day}>{day}</span>)}</div>
         <div className="calendar-grid">{calendarCells.map((day, index) => {
           if (!day) return <span className="calendar-empty" key={`empty-${index}`}/>;
@@ -590,10 +683,14 @@ function SalesReportsPage({ reports, calendarMonth, setCalendarMonth, selectedDa
           const count = reportCounts.get(date) || 0;
           const isSelected = selectedDate === date;
           const isToday = date === dateISO();
-          return <button key={date} className={`calendar-day ${isSelected ? 'selected' : ''} ${count ? 'has-reports' : ''} ${isToday ? 'today' : ''}`} onClick={() => setSelectedDate(date)} title={count ? `${count} laporan pada ${formatDate(date)}` : `Lihat laporan ${formatDate(date)}`}><span>{day}</span>{count > 0 && <i>{count}</i>}</button>;
+          return <button key={date} className={`calendar-day ${isSelected ? 'selected' : ''} ${count ? 'has-reports' : ''} ${isToday ? 'today' : ''}`} onClick={() => selectDay(date)} title={count ? `${count} laporan pada ${formatDate(date)}` : `Lihat laporan ${formatDate(date)}`}><span>{day}</span>{count > 0 && <i>{count}</i>}</button>;
         })}</div>
         <div className="calendar-legend"><span><i className="legend-dot has"/> Ada laporan</span><span><i className="legend-dot today-dot"/> Hari ini</span></div>
-        <div className="calendar-actions"><button className="btn btn-secondary" onClick={selectToday}>Hari ini</button><button className={`btn ${selectedDate ? 'btn-ghost' : 'btn-primary'}`} onClick={() => setSelectedDate(null)}>Semua tanggal</button></div>
+        <div className="calendar-actions" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '8px' }}>
+          <button className={`btn ${filterMode === 'date' && selectedDate === dateISO() ? 'btn-primary' : 'btn-secondary'}`} onClick={selectToday}>Hari ini</button>
+          <button className={`btn ${filterMode === 'month' ? 'btn-primary' : 'btn-secondary'}`} onClick={selectCurrentMonth}>Bulan ini</button>
+          <button className={`btn ${filterMode === 'all' ? 'btn-primary' : 'btn-ghost'}`} onClick={selectAllDates}>Semua</button>
+        </div>
       </section>
 
       <section className="panel calendar-results">
@@ -605,7 +702,13 @@ function SalesReportsPage({ reports, calendarMonth, setCalendarMonth, selectedDa
           <div className="summary-card"><span>Jumlah laporan</span><strong>{filtered.length}</strong></div>
         </div>
         <div className="calendar-report-list">
-          <div className="panel-head"><div><h2>Daftar laporan</h2><p>{selectedDate ? `Semua laporan pada ${formatDate(selectedDate)}` : 'Laporan dari seluruh tanggal'}</p></div><button className="btn btn-secondary" disabled={!filtered.length} onClick={() => downloadCsv(filtered, exportName)}><Download size={15}/> Ekspor CSV</button></div>
+          <div className="panel-head">
+            <div>
+              <h2>Daftar laporan</h2>
+              <p>{selectedDate ? `Semua laporan pada ${formatDate(selectedDate)}` : filterMode === 'month' ? `Semua laporan pada bulan ${monthLabel}` : 'Laporan dari seluruh tanggal'}</p>
+            </div>
+            <button className="btn btn-secondary" disabled={!filtered.length} onClick={() => downloadCsv(filtered, exportName)}><Download size={15}/> Ekspor CSV</button>
+          </div>
           <ReportTable rows={filtered} onEdit={onEdit} onDelete={onDelete}/>
         </div>
       </section>
@@ -721,38 +824,13 @@ function EmployeesManager({ employees, onSave }) {
   </section>;
 }
 
-function SettingsPage({ config, setConfig, connection, busy, onSave, onTest, onPush, onPull, pending, reportsCount, themeMode, setThemeMode, products, onSaveProducts, employees, onSaveEmployees }) {
-  const update = (key, value) => setConfig(previous => ({ ...previous, [key]: value }));
+function SettingsPage({ products, onSaveProducts, employees, onSaveEmployees }) {
   return <>
-    <SectionHeading eyebrow="PREFERENSI APLIKASI" title="Pengaturan" description="Kelola produk, harga, karyawan, tampilan, dan koneksi data."/>
+    <SectionHeading eyebrow="PREFERENSI APLIKASI" title="Pengaturan" description="Kelola produk, harga, dan karyawan."/>
     <div className="settings-resource-grid">
       <ProductsManager products={products} onSave={onSaveProducts}/>
       <EmployeesManager employees={employees} onSave={onSaveEmployees}/>
     </div>
-    <section className="panel theme-settings-panel">
-      <div className="settings-title"><div className="settings-icon purple"><Sun size={20}/></div><div><h2>Tampilan</h2><p>Pilih tema yang nyaman digunakan.</p></div></div>
-      <div className="theme-cards">{THEME_OPTIONS.map(option => {
-        const Icon = option.icon;
-        const active = themeMode === option.id;
-        return <button key={option.id} type="button" className={`theme-card ${active ? 'active' : ''}`} onClick={() => setThemeMode(option.id)}><div className="theme-card-top"><div className="theme-card-icon"><Icon size={18}/></div>{active && <Pill tone="blue">Aktif</Pill>}</div><strong>{option.label}</strong><span>{option.desc}</span></button>;
-      })}</div>
-    </section>
-    <div className="settings-layout">
-      <section className="panel settings-panel">
-        <div className="settings-title"><div className="settings-icon"><Cloud size={20}/></div><div><h2>Koneksi server</h2><p>Hubungkan aplikasi admin dengan server aplikasi Android.</p></div></div>
-        <label className="field"><span>URL backend</span><input value={config.baseUrl} onChange={event => update('baseUrl', event.target.value)} placeholder="https://nama-service.onrender.com"/><small>Jangan tambahkan garis miring di akhir URL.</small></label>
-        <label className="field"><span>Token API (opsional)</span><input type="password" value={config.token} onChange={event => update('token', event.target.value)} placeholder="Masukkan token autentikasi"/><small>Token disimpan terenkripsi oleh Windows jika fasilitas tersedia.</small></label>
-        <div className="connection-status-row"><div className={`connection-indicator ${connection}`}><i/>{connection === 'connected' ? 'Server terhubung' : connection === 'not-configured' ? 'Belum dikonfigurasi' : 'Belum terhubung'}</div><span>{reportsCount} laporan di komputer</span></div>
-        <div className="settings-actions"><button className="btn btn-secondary" onClick={onTest} disabled={busy}><Wifi size={16}/> Tes koneksi</button><button className="btn btn-primary" onClick={onSave}><Check size={16}/> Simpan</button></div>
-      </section>
-      <section className="panel settings-panel">
-        <div className="settings-title"><div className="settings-icon green"><RefreshCw size={20}/></div><div><h2>Sinkronisasi</h2><p>Kirim laporan ke server atau ambil laporan dari Android.</p></div></div>
-        <div className="sync-info"><div><span>Belum tersinkron</span><strong>{pending}</strong></div><div><span>Total laporan</span><strong>{reportsCount}</strong></div></div>
-        <div className="sync-actions"><button className="btn btn-primary full-button" onClick={onPush} disabled={busy || !config.baseUrl}><CloudUpload size={16}/> Kirim laporan ke server {busy && <RefreshCw size={14} className="spin"/>}</button><button className="btn btn-secondary full-button" onClick={onPull} disabled={busy || !config.baseUrl}><CloudDownload size={16}/> Ambil laporan dari server</button></div>
-        <div className="info-note"><CircleHelp size={17}/><p>Sinkronisasi membutuhkan backend dengan endpoint <code>/health</code>, <code>/api/v1/daily-sales/sync</code>, dan <code>/api/v1/daily-sales</code>. Produk dan karyawan lokal disimpan pada aplikasi Windows.</p></div>
-      </section>
-    </div>
-    <section className="panel system-info"><div><Database size={17}/><strong>Penyimpanan lokal</strong><span>Produk, karyawan, dan laporan disimpan di komputer ini.</span></div><div><Monitor size={17}/><strong>Platform</strong><span>Windows 10/11 · Electron</span></div><div><ShieldCheck size={17}/><strong>Keamanan</strong><span>Context isolation aktif.</span></div></section>
   </>;
 }
 
