@@ -1,0 +1,150 @@
+{
+  "stock_prediction": {
+    "best_model": "RidgeRegression",
+    "comparison": [
+      {
+        "model": "RidgeRegression",
+        "MAE_liter": 1.6628,
+        "RMSE_liter": 1.8663,
+        "R2": 0.4369
+      },
+      {
+        "model": "RandomForest_Default",
+        "MAE_liter": 1.7195,
+        "RMSE_liter": 2.0495,
+        "R2": 0.321
+      },
+      {
+        "model": "GradientBoosting",
+        "MAE_liter": 1.7674,
+        "RMSE_liter": 2.1715,
+        "R2": 0.2377
+      },
+      {
+        "model": "DeepLearning_MLPRegressor",
+        "MAE_liter": 2.1485,
+        "RMSE_liter": 2.4049,
+        "R2": 0.065
+      },
+      {
+        "model": "RandomForest_Tuned",
+        "MAE_liter": 1.6943,
+        "RMSE_liter": 1.9972,
+        "R2": 0.3552,
+        "best_params": {
+          "max_depth": 4,
+          "min_samples_split": 5,
+          "n_estimators": 200
+        }
+      }
+    ]
+  },
+  "sentiment_classification": {
+    "class_distribution": {
+      "positif": 90,
+      "negatif": 30
+    },
+    "best_model": "LogisticRegression_SMOTE",
+    "comparison": [
+      {
+        "model": "LogisticRegression_SMOTE",
+        "accuracy": 1.0,
+        "f1_macro": 1.0,
+        "f1_weighted": 1.0,
+        "report": {
+          "negatif": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1-score": 1.0,
+            "support": 6.0
+          },
+          "positif": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1-score": 1.0,
+            "support": 18.0
+          },
+          "accuracy": 1.0,
+          "macro avg": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1-score": 1.0,
+            "support": 24.0
+          },
+          "weighted avg": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1-score": 1.0,
+            "support": 24.0
+          }
+        }
+      },
+      {
+        "model": "MultinomialNB_SMOTE",
+        "accuracy": 1.0,
+        "f1_macro": 1.0,
+        "f1_weighted": 1.0,
+        "report": {
+          "negatif": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1-score": 1.0,
+            "support": 6.0
+          },
+          "positif": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1-score": 1.0,
+            "support": 18.0
+          },
+          "accuracy": 1.0,
+          "macro avg": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1-score": 1.0,
+            "support": 24.0
+          },
+          "weighted avg": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1-score": 1.0,
+            "support": 24.0
+          }
+        }
+      },
+      {
+        "model": "DeepLearning_MLPClassifier_SMOTE",
+        "accuracy": 1.0,
+        "f1_macro": 1.0,
+        "f1_weighted": 1.0,
+        "report": {
+          "negatif": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1-score": 1.0,
+            "support": 6.0
+          },
+          "positif": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1-score": 1.0,
+            "support": 18.0
+          },
+          "accuracy": 1.0,
+          "macro avg": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1-score": 1.0,
+            "support": 24.0
+          },
+          "weighted avg": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1-score": 1.0,
+            "support": 24.0
+          }
+        }
+      }
+    ]
+  }
+}
