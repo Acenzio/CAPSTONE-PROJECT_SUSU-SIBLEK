@@ -10,7 +10,7 @@ import {
 import Dashboard from './components/Dashboard.jsx';
 import {
   compactRupiah, createReportId, dateISO, downloadCsv, formatDate,
-  getTotals, getProductSalesLines, normalizeReport, rupiah
+  getTotals, getProductSalesLines, normalizeReport, reportMatchesEmployee, rupiah
 } from './lib/data';
 
 const NAV = [
@@ -126,7 +126,6 @@ function seedProductSales(initial = {}, products = []) {
       qrisQty: Number(milk ? initial.susuQrisQty || 0 : bread ? initial.rotiQrisQty || 0 : 0)
     };
   });
-  // Keep products that were removed from Settings visible when an older report is edited.
   const removedProductSnapshots = saved
     .filter(line => !configuredIds.has(line.productId))
     .map(line => ({
@@ -213,7 +212,7 @@ function ReportForm({ initial, products, employees = [], onCancel, onSave }) {
               {employee.active === false && <small>Diarsipkan</small>}
             </label>)}
           </div>
-        </> : <div className="employee-empty"><Users size={18}/><span>Belum ada karyawan. Tambahkan karyawan melalui bagian Pengaturan.</span></div>}
+        </> : <div className="employee-empty"><Users size={18}/><span>Belum ada karyawan. Tambahkan karyawan melalui bagian Produk dan Karyawan.</span></div>}
       </div>
 
       <div className="form-section-title">Produk terjual</div>
@@ -225,7 +224,7 @@ function ReportForm({ initial, products, employees = [], onCancel, onSave }) {
             <label className="field"><span>QRIS ({line.unit})</span><input type="number" min="0" step="1" inputMode="numeric" value={line.qrisQty ?? ''} onChange={event => updateSale(line.productId, 'qrisQty', event.target.value)}/></label>
           </div>
         </div>)}
-        {!productSales.length && <EmptyState icon={Package} title="Belum ada produk" text="Tambahkan produk terlebih dahulu melalui Pengaturan."/>}
+        {!productSales.length && <EmptyState icon={Package} title="Belum ada produk" text="Tambahkan produk terlebih dahulu melalui menu Produk dan Karyawan."/>}
       </div>
 
       <div className="form-section-title">Stok susu harian</div>
@@ -464,11 +463,7 @@ function App() {
         })}
       </div>
       <div className="sidebar-bottom">
-        <div className={`connection-card ${connection}`}>
-          <div className="connection-icon">{connection === 'connected' ? <Wifi size={17}/> : <WifiOff size={17}/>}</div>
-          <div><strong>{connection === 'connected' ? 'Server terhubung' : config.baseUrl ? 'Belum terhubung' : 'Mode lokal'}</strong><span>{connection === 'connected' ? 'Sinkronisasi aktif' : 'Data tersimpan di PC'}</span></div>
-          <span className="status-dot"/>
-        </div>
+        
         <div className="user-profile"><div className="avatar">A</div><div className="user-meta"><strong>Admin UMKM</strong><span>Pengelola toko</span></div></div>
       </div>
     </aside>
@@ -495,6 +490,7 @@ function App() {
         />}
         {page === 'reports' && <SalesReportsPage
           reports={reports}
+          employees={data.employees || []}
           calendarMonth={calendarMonth}
           setCalendarMonth={setCalendarMonth}
           selectedDate={selectedReportDate}
@@ -518,7 +514,7 @@ function App() {
 }
 
 function ReportTable({ rows, onEdit, onDelete }) {
-  if (!rows.length) return <EmptyState title="Belum ada laporan" text="Belum ada laporan penjualan untuk tanggal yang dipilih. Tambahkan laporan melalui menu Beranda."/>;
+  if (!rows.length) return <EmptyState title="Belum ada laporan" text="Tidak ada laporan yang cocok dengan filter karyawan atau tanggal yang dipilih."/>;
   return <div className="table-scroll"><table className="data-table"><thead><tr><th>AKSI</th><th>TANGGAL</th><th>KARYAWAN</th><th>PRODUK TERJUAL</th><th>PENDAPATAN</th></tr></thead><tbody>{rows.map(report => {
     const totals = getTotals(report);
     const lines = getProductSalesLines(report).filter(line => line.quantity > 0 || line.revenue > 0);
@@ -573,10 +569,55 @@ function ReportTable({ rows, onEdit, onDelete }) {
   })}</tbody></table></div>;
 }
 
-function SalesReportsPage({ reports, calendarMonth, setCalendarMonth, selectedDate, setSelectedDate, onEdit, onDelete }) {
-  const [filterMode, setFilterMode] = useState('all'); // 'all' | 'month' | 'date'
+function SalesReportsPage({ reports, employees = [], calendarMonth, setCalendarMonth, selectedDate, setSelectedDate, onEdit, onDelete }) {
+  const [filterMode, setFilterMode] = useState(selectedDate ? 'date' : 'all'); // 'all' | 'month' | 'date' | 'range'
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
+  const [selectedEmployeeKey, setSelectedEmployeeKey] = useState('all');
+
+  useEffect(() => {
+    if (selectedDate) {
+      setFilterMode('date');
+      setStartDate('');
+      setEndDate('');
+    }
+  }, [selectedDate]);
+
+  const employeeFilterOptions = useMemo(() => {
+    const list = [];
+    const seen = new Set();
+    employees.forEach(emp => {
+      const clean = String(emp.name || '').trim();
+      if (!clean) return;
+      const key = clean.toLocaleLowerCase('id-ID');
+      if (seen.has(key)) return;
+      seen.add(key);
+      list.push({ value: `emp:${emp.id}`, id: emp.id, name: clean });
+    });
+    reports.forEach(r => {
+      (r.employeeNames || []).forEach(name => {
+        const clean = String(name || '').trim();
+        if (!clean) return;
+        const key = clean.toLocaleLowerCase('id-ID');
+        if (seen.has(key)) return;
+        seen.add(key);
+        list.push({ value: `name:${clean}`, id: '', name: clean });
+      });
+    });
+    return list;
+  }, [employees, reports]);
+
+  const activeEmployee = useMemo(
+    () => employeeFilterOptions.find(opt => opt.value === selectedEmployeeKey) || null,
+    [employeeFilterOptions, selectedEmployeeKey]
+  );
+
   const reportCounts = new Map();
-  reports.forEach(report => reportCounts.set(report.tanggal, (reportCounts.get(report.tanggal) || 0) + 1));
+  reports.forEach(report => {
+    if (activeEmployee && !reportMatchesEmployee(report, activeEmployee)) return;
+    reportCounts.set(report.tanggal, (reportCounts.get(report.tanggal) || 0) + 1);
+  });
+
   const [year, monthNumber] = calendarMonth.split('-').map(Number);
   const monthDate = new Date(year, monthNumber - 1, 1);
   const monthLabel = new Intl.DateTimeFormat('id-ID', { month: 'long', year: 'numeric' }).format(monthDate);
@@ -599,6 +640,8 @@ function SalesReportsPage({ reports, calendarMonth, setCalendarMonth, selectedDa
     const formatted = `${nextYear}-${String(nextMonth).padStart(2, '0')}`;
     setCalendarMonth(formatted);
     setSelectedDate(null);
+    setStartDate('');
+    setEndDate('');
     setFilterMode('month');
   };
 
@@ -610,43 +653,80 @@ function SalesReportsPage({ reports, calendarMonth, setCalendarMonth, selectedDa
     const currentDate = dateISO();
     setCalendarMonth(currentDate.slice(0, 7));
     setSelectedDate(currentDate);
+    setStartDate('');
+    setEndDate('');
     setFilterMode('date');
   };
   const selectDay = date => {
     setSelectedDate(date);
+    setStartDate('');
+    setEndDate('');
     setFilterMode('date');
   };
   const selectCurrentMonth = () => {
     setSelectedDate(null);
+    setStartDate('');
+    setEndDate('');
     setFilterMode('month');
   };
   const selectAllDates = () => {
     setSelectedDate(null);
+    setStartDate('');
+    setEndDate('');
     setFilterMode('all');
   };
+  const handleStartDateChange = value => {
+    setStartDate(value);
+    setSelectedDate(null);
+    if (value && endDate && value > endDate) setEndDate(value);
+    setFilterMode(value || endDate ? 'range' : 'all');
+  };
+  const handleEndDateChange = value => {
+    setEndDate(value);
+    setSelectedDate(null);
+    if (value && startDate && value < startDate) setStartDate(value);
+    setFilterMode(startDate || value ? 'range' : 'all');
+  };
 
-  const filtered = selectedDate
-    ? reports.filter(report => report.tanggal === selectedDate)
-    : filterMode === 'month'
-      ? reports.filter(report => (report.tanggal || '').startsWith(calendarMonth))
-      : reports;
+  const filtered = reports.filter(report => {
+    if (activeEmployee && !reportMatchesEmployee(report, activeEmployee)) return false;
+    if (filterMode === 'range' && (startDate || endDate)) {
+      if (startDate && (report.tanggal || '') < startDate) return false;
+      if (endDate && (report.tanggal || '') > endDate) return false;
+      return true;
+    }
+    if (selectedDate) return report.tanggal === selectedDate;
+    if (filterMode === 'month') return (report.tanggal || '').startsWith(calendarMonth);
+    return true;
+  });
 
   const total = filtered.reduce((sum, report) => sum + getTotals(report).total, 0);
   const cash = filtered.reduce((sum, report) => sum + getTotals(report).cash, 0);
   const qris = filtered.reduce((sum, report) => sum + getTotals(report).qris, 0);
-  const exportName = selectedDate
-    ? `penjualan-${selectedDate}.csv`
-    : filterMode === 'month'
-      ? `penjualan-${calendarMonth}.csv`
-      : 'penjualan-semua-tanggal.csv';
-  const selectedLabel = selectedDate
-    ? formatDate(selectedDate)
-    : filterMode === 'month'
-      ? `Bulan ${monthLabel}`
-      : 'Semua tanggal';
+
+  const empSlug = activeEmployee
+    ? `-${activeEmployee.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}`
+    : '';
+  const periodSlug = filterMode === 'range' && (startDate || endDate)
+    ? `${startDate || 'awal'}-sd-${endDate || 'akhir'}`
+    : selectedDate
+      ? selectedDate
+      : filterMode === 'month'
+        ? calendarMonth
+        : 'semua-tanggal';
+  const exportName = `penjualan${empSlug}-${periodSlug}.csv`;
+
+  const periodLabel = filterMode === 'range' && (startDate || endDate)
+    ? `${startDate ? formatDate(startDate) : 'Awal'} s/d ${endDate ? formatDate(endDate) : 'Sekarang'}`
+    : selectedDate
+      ? formatDate(selectedDate)
+      : filterMode === 'month'
+        ? `Bulan ${monthLabel}`
+        : 'Semua tanggal';
+  const selectedLabel = activeEmployee ? `${activeEmployee.name} · ${periodLabel}` : periodLabel;
 
   return <>
-    <SectionHeading eyebrow="DATA PENJUALAN" title="Penjualan" description="Pilih tanggal, bulan, atau tahun untuk melihat, mengubah, atau menghapus laporan."/>
+    <SectionHeading eyebrow="DATA PENJUALAN" title="Penjualan" description="Filter berdasarkan karyawan dan tanggal atau rentang hari, lalu unduh laporan CSV yang rapi."/>
     <div className="report-calendar-layout">
       <section className="panel calendar-panel">
         <div className="calendar-header">
@@ -657,17 +737,17 @@ function SalesReportsPage({ reports, calendarMonth, setCalendarMonth, selectedDa
                 aria-label="Pilih bulan"
                 value={monthNumber}
                 onChange={e => handleMonthYearChange(year, Number(e.target.value))}
-                style={{ fontSize: '1rem', fontWeight: 700, padding: '4px 8px', borderRadius: '8px', border: '1px solid var(--border, rgba(255,255,255,0.14))', background: 'var(--surface-2, rgba(255,255,255,0.06))', color: 'inherit', cursor: 'pointer' }}
+                style={{ fontSize: '15px', fontWeight: 600, padding: '4px 8px', borderRadius: '8px', border: '1px solid var(--line, #e5e7eb)', background: 'var(--bg, #f8f9f8)', color: 'inherit', cursor: 'pointer' }}
               >
-                {monthNames.map(m => <option key={m.value} value={m.value} style={{ color: '#111' }}>{m.label}</option>)}
+                {monthNames.map(m => <option key={m.value} value={m.value} style={{ color: '#111827' }}>{m.label}</option>)}
               </select>
               <select
                 aria-label="Pilih tahun"
                 value={year}
                 onChange={e => handleMonthYearChange(Number(e.target.value), monthNumber)}
-                style={{ fontSize: '1rem', fontWeight: 700, padding: '4px 8px', borderRadius: '8px', border: '1px solid var(--border, rgba(255,255,255,0.14))', background: 'var(--surface-2, rgba(255,255,255,0.06))', color: 'inherit', cursor: 'pointer' }}
+                style={{ fontSize: '15px', fontWeight: 600, padding: '4px 8px', borderRadius: '8px', border: '1px solid var(--line, #e5e7eb)', background: 'var(--bg, #f8f9f8)', color: 'inherit', cursor: 'pointer' }}
               >
-                {yearOptions.map(y => <option key={y} value={y} style={{ color: '#111' }}>{y}</option>)}
+                {yearOptions.map(y => <option key={y} value={y} style={{ color: '#111827' }}>{y}</option>)}
               </select>
             </div>
           </div>
@@ -681,15 +761,55 @@ function SalesReportsPage({ reports, calendarMonth, setCalendarMonth, selectedDa
           if (!day) return <span className="calendar-empty" key={`empty-${index}`}/>;
           const date = `${calendarMonth}-${String(day).padStart(2, '0')}`;
           const count = reportCounts.get(date) || 0;
-          const isSelected = selectedDate === date;
+          const isSelected = filterMode === 'date' && selectedDate === date;
+          const isInRange = filterMode === 'range' && startDate && endDate && date >= startDate && date <= endDate;
           const isToday = date === dateISO();
-          return <button key={date} className={`calendar-day ${isSelected ? 'selected' : ''} ${count ? 'has-reports' : ''} ${isToday ? 'today' : ''}`} onClick={() => selectDay(date)} title={count ? `${count} laporan pada ${formatDate(date)}` : `Lihat laporan ${formatDate(date)}`}><span>{day}</span>{count > 0 && <i>{count}</i>}</button>;
+          return <button key={date} className={`calendar-day ${isSelected || isInRange ? 'selected' : ''} ${count ? 'has-reports' : ''} ${isToday ? 'today' : ''}`} onClick={() => selectDay(date)} title={count ? `${count} laporan pada ${formatDate(date)}` : `Lihat laporan ${formatDate(date)}`}><span>{day}</span>{count > 0 && <i>{count}</i>}</button>;
         })}</div>
         <div className="calendar-legend"><span><i className="legend-dot has"/> Ada laporan</span><span><i className="legend-dot today-dot"/> Hari ini</span></div>
-        <div className="calendar-actions" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '8px' }}>
-          <button className={`btn ${filterMode === 'date' && selectedDate === dateISO() ? 'btn-primary' : 'btn-secondary'}`} onClick={selectToday}>Hari ini</button>
-          <button className={`btn ${filterMode === 'month' ? 'btn-primary' : 'btn-secondary'}`} onClick={selectCurrentMonth}>Bulan ini</button>
-          <button className={`btn ${filterMode === 'all' ? 'btn-primary' : 'btn-ghost'}`} onClick={selectAllDates}>Semua</button>
+        <div className="calendar-actions" style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '6px' }}>
+          <button style={{ padding: '0 8px' }} className={`btn ${filterMode === 'date' && selectedDate === dateISO() ? 'btn-primary' : 'btn-secondary'}`} onClick={selectToday}>Hari ini</button>
+          <button style={{ padding: '0 8px' }} className={`btn ${filterMode === 'month' ? 'btn-primary' : 'btn-secondary'}`} onClick={selectCurrentMonth}>Bulan ini</button>
+          <button style={{ padding: '0 8px' }} className={`btn ${filterMode === 'all' ? 'btn-primary' : 'btn-ghost'}`} onClick={selectAllDates}>Semua</button>
+        </div>
+
+        <div style={{ marginTop: '14px', paddingTop: '14px', borderTop: '1px solid var(--line, #e5e7eb)', display: 'grid', gap: '10px' }}>
+          <span className="calendar-eyebrow">FILTER KARYAWAN & RENTANG HARI</span>
+          <label className="field">
+            <span>Karyawan</span>
+            <select value={selectedEmployeeKey} onChange={e => setSelectedEmployeeKey(e.target.value)}>
+              <option value="all">Semua karyawan</option>
+              {employeeFilterOptions.map(emp => (
+                <option key={emp.value} value={emp.value}>{emp.name}</option>
+              ))}
+            </select>
+          </label>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+            <label className="field">
+              <span>Dari tanggal</span>
+              <input type="date" value={startDate} max={endDate || undefined} onChange={e => handleStartDateChange(e.target.value)} />
+            </label>
+            <label className="field">
+              <span>Sampai tanggal</span>
+              <input type="date" value={endDate} min={startDate || undefined} onChange={e => handleEndDateChange(e.target.value)} />
+            </label>
+          </div>
+          {(selectedEmployeeKey !== 'all' || startDate || endDate) && (
+            <button
+              type="button"
+              className="btn btn-ghost"
+              style={{ width: '100%' }}
+              onClick={() => {
+                setSelectedEmployeeKey('all');
+                setStartDate('');
+                setEndDate('');
+                setSelectedDate(null);
+                setFilterMode('all');
+              }}
+            >
+              Reset filter
+            </button>
+          )}
         </div>
       </section>
 
@@ -705,7 +825,7 @@ function SalesReportsPage({ reports, calendarMonth, setCalendarMonth, selectedDa
           <div className="panel-head">
             <div>
               <h2>Daftar laporan</h2>
-              <p>{selectedDate ? `Semua laporan pada ${formatDate(selectedDate)}` : filterMode === 'month' ? `Semua laporan pada bulan ${monthLabel}` : 'Laporan dari seluruh tanggal'}</p>
+              <p>{activeEmployee ? `Menampilkan laporan ${activeEmployee.name} (${periodLabel})` : `Menampilkan laporan (${periodLabel})`}</p>
             </div>
             <button className="btn btn-secondary" disabled={!filtered.length} onClick={() => downloadCsv(filtered, exportName)}><Download size={15}/> Ekspor CSV</button>
           </div>
@@ -826,7 +946,7 @@ function EmployeesManager({ employees, onSave }) {
 
 function SettingsPage({ products, onSaveProducts, employees, onSaveEmployees }) {
   return <>
-    <SectionHeading eyebrow="PREFERENSI APLIKASI" title="Pengaturan" description="Kelola produk, harga, dan karyawan."/>
+    <SectionHeading eyebrow="PREFERENSI APLIKASI" title="Produk dan Karyawan" description="Kelola produk, harga, dan karyawan."/>
     <div className="settings-resource-grid">
       <ProductsManager products={products} onSave={onSaveProducts}/>
       <EmployeesManager employees={employees} onSave={onSaveEmployees}/>

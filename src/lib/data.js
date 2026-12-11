@@ -133,13 +133,72 @@ export const monthBounds = (date = new Date()) => {
 };
 
 export const toCsv = (rows) => {
-  const headers = ['ID Laporan', 'Tanggal', 'Waktu input', 'Karyawan', 'Detail produk', 'Susu Cash (qty)', 'Susu QRIS (qty)', 'Susu RSU (mode)', 'Susu RSU (qty)', 'Susu RSU (nominal)', 'Roti Cash (qty)', 'Roti QRIS (qty)', 'Stok awal susu (liter)', 'Sisa susu (liter)', 'Pendapatan cash', 'Pendapatan QRIS', 'Total pendapatan', 'Catatan'];
-  const values = rows.map(r => {
-    const t = getTotals(r);
-    const productDetails = getProductSalesLines(r).filter(line => line.quantity > 0 || line.revenue > 0).map(line => `${line.productName}: ${line.quantity} ${line.unit} @ ${line.price}`).join(' | ');
-    return [r.id || '', r.tanggal, r.createdAt ? new Intl.DateTimeFormat('id-ID', { hour: '2-digit', minute: '2-digit' }).format(new Date(r.createdAt)) : '', (r.employeeNames || []).join('; '), productDetails, r.susuCashQty || 0, r.susuQrisQty || 0, r.susuRsuMode || 'QTY', r.susuRsuQty || 0, r.susuRsuNominal || 0, r.rotiCashQty || 0, r.rotiQrisQty || 0, r.stokAwalSusu || 0, r.sisaSusu || 0, t.cash, t.qris, t.total, r.catatan || ''];
+  // Kumpulkan semua jenis produk yang ada di data laporan sebagai kolom terpisah
+  const productColumns = [];
+  const seenKeys = new Set();
+
+  rows.forEach(r => {
+    getProductSalesLines(r).forEach(line => {
+      const key = `${line.productId || line.productName}::${line.unit || 'unit'}`;
+      if (!seenKeys.has(key)) {
+        seenKeys.add(key);
+        productColumns.push({
+          key,
+          productId: line.productId,
+          productName: line.productName,
+          unit: line.unit || 'unit',
+          header: `${line.productName} (${line.unit || 'unit'})`
+        });
+      }
+    });
   });
-  return [headers, ...values].map(row => row.map(v => `"${String(v ?? '').replaceAll('"', '""')}"`).join(',')).join('\r\n');
+
+  const headers = [
+    'No',
+    'Tanggal',
+    'Jam Input',
+    'Karyawan',
+    ...productColumns.map(col => col.header),
+    'Stok Awal Susu (Liter)',
+    'Sisa Susu (Liter)',
+    'Pendapatan Cash',
+    'Pendapatan QRIS',
+    'Total Pendapatan',
+    'Catatan'
+  ];
+
+  const values = rows.map((r, index) => {
+    const t = getTotals(r);
+    const lines = getProductSalesLines(r);
+    const productValues = productColumns.map(col => {
+      const match = lines.find(
+        line => `${line.productId || line.productName}::${line.unit || 'unit'}` === col.key
+      );
+      return match ? Number(match.quantity || 0) : 0;
+    });
+
+    const timeLabel = r.createdAt
+      ? new Intl.DateTimeFormat('id-ID', { hour: '2-digit', minute: '2-digit' }).format(new Date(r.createdAt))
+      : '-';
+
+    return [
+      index + 1,
+      r.tanggal,
+      timeLabel,
+      (r.employeeNames || []).join(', ') || '-',
+      ...productValues,
+      r.stokAwalSusu || 0,
+      r.sisaSusu || 0,
+      t.cash,
+      t.qris,
+      t.total,
+      r.catatan || '-'
+    ];
+  });
+
+  return [headers, ...values]
+    .map(row => row.map(v => `"${String(v ?? '').replaceAll('"', '""')}"`).join(','))
+    .join('\r\n');
 };
 
 export const downloadCsv = (rows, filename = 'laporan-susu-siblek.csv') => {
