@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle, CalendarDays, Check, CheckCircle2,
   ChevronLeft, ChevronRight, ClipboardList,
@@ -12,6 +12,25 @@ import {
   compactRupiah, createReportId, dateISO, downloadCsv, formatDate,
   getTotals, getProductSalesLines, normalizeReport, reportMatchesEmployee, rupiah
 } from './lib/data';
+import {
+  TABLES, fetchRows, rowToItem, mergeLists, upsertItems, deleteItems, pendingOf, sameContent
+} from './lib/cloudSync';
+
+// Baris tabel laporan_harian (id, tanggal, data) -> laporan yang dipakai aplikasi
+const mapReportRow = row => ({
+  ...normalizeReport({ ...rowToItem(row), id: row.id, tanggal: row.data?.tanggal || row.tanggal }),
+  syncStatus: 'synced'
+});
+const mapProductRow = row => { const item = rowToItem(row); return { ...item, active: item.active !== false }; };
+
+// Tandai item yang barusan terkirim sebagai 'synced' (hanya jika isinya belum berubah lagi).
+const markSynced = (state, key, sent) => ({
+  ...state,
+  [key]: (state[key] || []).map(item => {
+    const match = sent.find(s => s.id === item.id);
+    return match && Number(item.updatedAt || 0) === Number(match.updatedAt || 0) ? { ...item, syncStatus: 'synced' } : item;
+  })
+});
 
 const NAV = [
   { id: 'dashboard', label: 'Beranda', icon: LayoutDashboard },
@@ -22,7 +41,7 @@ const NAV = [
 const DEFAULT_PRODUCTS = [
   { id: 'susu', name: 'Susu Siblek', unit: 'gelas', price: 10000 },
   { id: 'roti', name: 'Roti', unit: 'buah', price: 5000, active: true }
-].map(product => ({ ...product, active: product.active !== false }));
+].map(product => ({ ...product, active: product.active !== false, syncStatus: 'synced' }));
 
 
 const preserveLocalReportDetails = (remoteReport, localReport) => {
@@ -320,10 +339,71 @@ function App() {
   }, [config.baseUrl, config.token, loading]);
 
   const showToast = message => setToast(message);
+  const dataRef = useRef(data);
+  dataRef.current = data;
+  const busyRef = useRef(0);          // > 0 = sedang menyimpan, pembaruan otomatis ditunda
+  const warnedRef = useRef(false);
   const persist = async next => {
+    dataRef.current = next;
     setData(next);
     if (window.susuDesktop) await window.susuDesktop.saveData(next);
   };
+  // Ubah data berdasarkan keadaan TERBARU (aman walau ada pembaruan otomatis di tengah jalan).
+  const commit = async updater => persist(updater(dataRef.current));
+
+  // ---- Sinkron dua arah dengan Supabase: laporan, produk/menu, karyawan ----
+  const syncNow = async () => {
+    if (busyRef.current > 0) return;
+    busyRef.current++;
+    try {
+      const remote = {};
+      let failure = null;
+      for (const key of ['reports', 'products', 'employees']) {
+        try {
+          const rows = await fetchRows(TABLES[key]);
+          remote[key] = rows.map(key === 'reports' ? mapReportRow : key === 'products' ? mapProductRow : rowToItem);
+        } catch (error) { failure = failure || error; }   // gagal baca = JANGAN hapus apa pun
+      }
+      if (failure && !warnedRef.current) {
+        warnedRef.current = true;
+        showToast(`Sebagian data belum bisa dibaca dari Supabase (${failure.message}). Memakai data di komputer ini.`);
+      }
+      if (!failure) warnedRef.current = false;
+
+      const applyMerge = state => {
+        const next = { ...state };
+        if (remote.reports) next.reports = mergeLists((state.reports || []).filter(r => r.source !== 'demo'), remote.reports, { keepRemote: (rem, loc) => preserveLocalReportDetails(rem, loc) });
+        if (remote.products) next.products = mergeLists(state.products || [], remote.products);
+        if (remote.employees) next.employees = mergeLists(state.employees || [], remote.employees);
+        return ['reports', 'products', 'employees'].every(k => sameContent(next[k], state[k])) ? state : next;
+      };
+      const merged = applyMerge(dataRef.current);
+      if (merged !== dataRef.current) await commit(applyMerge);
+
+      // Kirim yang masih tertunda (dibuat saat offline / sebelum tersambung).
+      for (const key of ['reports', 'products', 'employees']) {
+        if (!remote[key]) continue;
+        const toSend = pendingOf((dataRef.current[key] || []).filter(item => item.source !== 'demo'));
+        if (!toSend.length) continue;
+        try {
+          await upsertItems(TABLES[key], toSend);
+          await commit(state => markSynced(state, key, toSend));
+        } catch (error) { /* dicoba lagi pada putaran berikutnya */ }
+      }
+    } finally {
+      busyRef.current--;
+    }
+  };
+
+  useEffect(() => {
+    if (loading) return;
+    syncNow();
+    const timer = setInterval(syncNow, 8000);
+    const onWake = () => syncNow();
+    window.addEventListener('focus', onWake);
+    window.addEventListener('online', onWake);
+    return () => { clearInterval(timer); window.removeEventListener('focus', onWake); window.removeEventListener('online', onWake); };
+  }, [loading]);
 
   const reports = useMemo(() => [...(data.reports || [])].sort((a, b) => b.tanggal.localeCompare(a.tanggal) || Number(b.createdAt || 0) - Number(a.createdAt || 0)), [data.reports]);
   const pending = reports.filter(report => report.syncStatus !== 'synced' && report.source !== 'demo').length;
@@ -338,10 +418,24 @@ function App() {
       createdAt: record.createdAt || Date.now(),
       updatedAt: Date.now()
     };
-    const nextReports = editingId
-      ? reports.map(item => item.id === editingId ? normalized : item)
-      : [normalized, ...reports.filter(item => item.source !== 'demo')];
-    await persist({ ...data, reports: nextReports, demo: false });
+    busyRef.current++;
+    let message = 'Laporan berhasil disimpan di komputer ini.';
+    try {
+      await commit(state => {
+        const list = (state.reports || []);
+        const nextReports = editingId
+          ? list.map(item => item.id === editingId ? normalized : item)
+          : [normalized, ...list.filter(item => item.source !== 'demo')];
+        return { ...state, reports: nextReports, demo: false };
+      });
+      try {
+        await upsertItems(TABLES.reports, [normalized]);
+        await commit(state => markSynced(state, 'reports', [normalized]));
+        message = 'Laporan berhasil disimpan ke Supabase.';
+      } catch (error) {
+        message = `Tersimpan di komputer ini, belum terkirim ke Supabase: ${error.message}`;
+      }
+    } finally { busyRef.current--; }
     if (!editingId && selectedReportDate && selectedReportDate !== normalized.tanggal) {
       setSelectedReportDate(null);
     }
@@ -349,25 +443,59 @@ function App() {
       setCalendarMonth(normalized.tanggal.slice(0, 7));
     }
     setModal(null);
-    showToast('Laporan berhasil disimpan di komputer ini.');
+    showToast(message);
   };
 
   const deleteReport = async record => {
-    if (!window.confirm(`Hapus laporan tanggal ${formatDate(record.tanggal)} dari komputer ini?`)) return;
-    await persist({ ...data, reports: reports.filter(report => report.id !== record.id), demo: false });
-    showToast('Laporan dihapus dari penyimpanan lokal.');
+    if (!window.confirm(`Hapus laporan tanggal ${formatDate(record.tanggal)}? Data di Supabase juga ikut terhapus.`)) return;
+    busyRef.current++;
+    try {
+      if (record.syncStatus === 'synced') {
+        try { await deleteItems(TABLES.reports, [record.id]); }
+        catch (error) { showToast(`Gagal menghapus di Supabase, laporan tidak dihapus: ${error.message}`); return; }
+      }
+      await commit(state => ({ ...state, reports: (state.reports || []).filter(report => report.id !== record.id), demo: false }));
+      showToast('Laporan dihapus.');
+    } finally { busyRef.current--; }
   };
 
-  const saveProducts = async products => {
-    await persist({ ...data, products });
-    showToast('Daftar produk dan harga berhasil disimpan.');
+  // Simpan seluruh daftar (produk atau karyawan): kirim perubahan + hapus yang dibuang ke Supabase.
+  const saveList = async (key, next, okMessage) => {
+    busyRef.current++;
+    try {
+      const prev = dataRef.current[key] || [];
+      const nextIds = new Set(next.map(item => item.id));
+      const removed = prev.filter(item => !nextIds.has(item.id));
+      const removedRemote = removed.filter(item => item.syncStatus === 'synced').map(item => item.id);
+      if (removedRemote.length) {
+        try { await deleteItems(TABLES[key], removedRemote); }
+        catch (error) {
+          showToast(`Gagal menghapus di Supabase, perubahan dibatalkan: ${error.message}`);
+          await commit(state => ({ ...state, [key]: [...(state[key] || [])] }));   // segarkan tampilan
+          return;
+        }
+      }
+      const prevMap = new Map(prev.map(item => [item.id, item]));
+      const body = ({ syncStatus, updatedAt, ...rest }) => JSON.stringify(rest);
+      const stamped = next.map(item => {
+        const before = prevMap.get(item.id);
+        return before && body(before) === body(item) ? before : { ...item, syncStatus: 'local', updatedAt: Date.now() };
+      });
+      await commit(state => ({ ...state, [key]: stamped }));
+      const toSend = pendingOf(stamped);
+      try {
+        await upsertItems(TABLES[key], toSend);
+        await commit(state => markSynced(state, key, toSend));
+        showToast(`${okMessage} Tersimpan di Supabase.`);
+      } catch (error) {
+        showToast(`Tersimpan di komputer ini, belum terkirim ke Supabase: ${error.message}`);
+      }
+    } finally { busyRef.current--; }
   };
 
+  const saveProducts = products => saveList('products', products, 'Daftar produk dan harga berhasil disimpan.');
 
-  const saveEmployees = async (employees, message = 'Daftar karyawan berhasil disimpan.') => {
-    await persist({ ...data, employees });
-    showToast(message);
-  };
+  const saveEmployees = (employees, message = 'Daftar karyawan berhasil disimpan.') => saveList('employees', employees, message);
 
   const createNewReport = () => {
     const report = emptyReport();
