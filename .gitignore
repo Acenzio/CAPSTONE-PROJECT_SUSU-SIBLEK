@@ -1,0 +1,15 @@
+# Dependencies
+node_modules/
+
+# Environment
+.env
+.env.*
+
+# Build
+dist/
+build/
+
+# Logs
+npm-debug.log*
+# Contoh konfigurasi tetap ikut di repo
+!.env.example
