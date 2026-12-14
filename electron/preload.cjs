@@ -9,10 +9,10 @@ contextBridge.exposeInMainWorld('susuDesktop', {
   pushReports: (config, records) => ipcRenderer.invoke('api:push', config, records),
   pullReports: (config, startDate, endDate) => ipcRenderer.invoke('api:pull', config, startDate, endDate),
   auth: {
-    getSession: () => ipcRenderer.invoke('auth:session'),
-    login: () => ipcRenderer.invoke('auth:login'),
-    cancel: () => ipcRenderer.invoke('auth:cancel'),
-    logout: () => ipcRenderer.invoke('auth:logout')
+    startCallback: () => ipcRenderer.invoke('auth:start-callback'),
+    waitCallback: () => ipcRenderer.invoke('auth:wait-callback'),
+    cancelCallback: () => ipcRenderer.invoke('auth:cancel-callback'),
+    openExternal: (url) => ipcRenderer.invoke('auth:open-external', url)
   },
   platform: process.platform
 });

@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { AlertCircle, BarChart3, FileDown, Loader2, Milk, Moon, ShieldCheck, Sun, Wallet } from 'lucide-react';
+import { signInWithGoogle } from '../lib/supabaseAuth.js';
 
 function GoogleMark() {
   return <svg width="20" height="20" viewBox="0 0 48 48" aria-hidden="true">
@@ -36,9 +37,12 @@ function saveTheme(theme) {
   } catch { /* abaikan */ }
 }
 
-export default function Login({ onSuccess }) {
+export default function Login({ onSuccess, configError = '' }) {
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState(() => new URLSearchParams(window.location.search).get('authError') || '');
+  const [error, setError] = useState(() => {
+    const params = new URLSearchParams(window.location.search);
+    return params.get('authError') || params.get('error_description') || configError || '';
+  });
   const [theme, setTheme] = useState(readSavedTheme);
   const hasBridge = Boolean(window.susuDesktop?.auth);
 
@@ -48,13 +52,12 @@ export default function Login({ onSuccess }) {
   }, [theme]);
 
   const handleLogin = async () => {
-    if (!hasBridge) { window.location.assign('/auth/login'); return; }
     setError('');
     setBusy(true);
     try {
-      const result = await window.susuDesktop.auth.login();
-      if (result?.ok) onSuccess(result.user);
-      else setError(result?.error || 'Login gagal.');
+      const result = await signInWithGoogle();
+      if (result?.user) onSuccess(result.user);
+      else if (result?.cancelled) setError('Login dibatalkan.');
     } catch (err) {
       setError(err.message || 'Login gagal.');
     } finally {
@@ -62,7 +65,7 @@ export default function Login({ onSuccess }) {
     }
   };
 
-  const handleCancel = () => { window.susuDesktop?.auth.cancel(); };
+  const handleCancel = () => { window.susuDesktop?.auth.cancelCallback(); };
 
   return <div className="login-screen">
     <aside className="login-hero">
@@ -112,21 +115,21 @@ export default function Login({ onSuccess }) {
         <div className="login-heading">
           <span className="login-kicker">Selamat datang</span>
           <h1>Masuk ke dashboard</h1>
-          <p>Gunakan akun Google yang sudah didaftarkan untuk membuka dashboard penjualan.</p>
+          <p>Masuk menggunakan akun Google. Proses autentikasi dan sesi dikelola oleh Supabase.</p>
         </div>
 
         {error && <div className="form-alert" role="alert"><AlertCircle size={16} /> <span>{error}</span></div>}
 
-        <button className="login-google" onClick={handleLogin} disabled={busy} aria-busy={busy}>
+        <button className="login-google" onClick={handleLogin} disabled={busy || Boolean(configError)} aria-busy={busy}>
           {busy ? <Loader2 size={20} className="spin" /> : <GoogleMark />}
-          <span>{busy ? 'Menunggu login di browser…' : 'Masuk dengan Google'}</span>
+          <span>{busy ? (hasBridge ? 'Menunggu login di browser…' : 'Menghubungkan ke Google…') : 'Masuk dengan Google'}</span>
         </button>
-        {busy && <>
-          <p className="login-wait">Selesaikan pemilihan akun di jendela browser yang terbuka.</p>
+        {busy && hasBridge && <>
+          <p className="login-wait">Selesaikan pemilihan akun di browser yang terbuka. Aplikasi akan menerima sesi dari Supabase setelah proses selesai.</p>
           <button className="login-cancel" onClick={handleCancel}>Batalkan</button>
         </>}
 
-        <div className="login-note"><ShieldCheck size={16} /><span>Login lewat Google. Kata sandi Anda tidak pernah disimpan di aplikasi ini.</span></div>
+        <div className="login-note"><ShieldCheck size={16} /><span>Autentikasi dikelola oleh Supabase. Aplikasi tidak menyimpan kata sandi Google.</span></div>
       </div>
 
       <footer className="login-footer">© {new Date().getFullYear()} Susu Siblek</footer>

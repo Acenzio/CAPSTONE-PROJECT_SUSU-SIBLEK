@@ -1,9 +1,8 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
-import webAuth from './web-auth.js';
 
 export default defineConfig({
-  plugins: [react(), webAuth()],
+  plugins: [react()],
   base: './',
   server: {
     host: '127.0.0.1',
