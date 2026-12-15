@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { AlertCircle, BarChart3, FileDown, Loader2, Milk, Moon, ShieldCheck, Sun, Wallet } from 'lucide-react';
-import { signInWithGoogle } from '../lib/supabaseAuth.js';
+import { signInWithGoogle, signInWithPassword } from '../lib/supabaseAuth.js';
 
 function GoogleMark() {
   return <svg width="20" height="20" viewBox="0 0 48 48" aria-hidden="true">
@@ -44,6 +44,8 @@ export default function Login({ onSuccess, configError = '' }) {
     return params.get('authError') || params.get('error_description') || configError || '';
   });
   const [theme, setTheme] = useState(readSavedTheme);
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const hasBridge = Boolean(window.susuDesktop?.auth);
 
   useEffect(() => {
@@ -58,6 +60,21 @@ export default function Login({ onSuccess, configError = '' }) {
       const result = await signInWithGoogle();
       if (result?.user) onSuccess(result.user);
       else if (result?.cancelled) setError('Login dibatalkan.');
+    } catch (err) {
+      setError(err.message || 'Login gagal.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handlePasswordLogin = async event => {
+    event.preventDefault();
+    if (!email.trim() || !password) return;
+    setError('');
+    setBusy(true);
+    try {
+      const result = await signInWithPassword(email, password);
+      if (result?.user) onSuccess(result.user);
     } catch (err) {
       setError(err.message || 'Login gagal.');
     } finally {
@@ -115,10 +132,24 @@ export default function Login({ onSuccess, configError = '' }) {
         <div className="login-heading">
           <span className="login-kicker">Selamat datang</span>
           <h1>Masuk ke dashboard</h1>
-          <p>Masuk menggunakan akun Google. Proses autentikasi dan sesi dikelola oleh Supabase.</p>
+          <p>Masuk dengan email dan kata sandi, atau dengan akun Google. Proses autentikasi dan sesi dikelola oleh Supabase.</p>
         </div>
 
         {error && <div className="form-alert" role="alert"><AlertCircle size={16} /> <span>{error}</span></div>}
+
+        <form className="login-form" onSubmit={handlePasswordLogin}>
+          <label className="field"><span>Email</span>
+            <input type="email" autoComplete="username" value={email} onChange={event => setEmail(event.target.value)} placeholder="nama@email.com" disabled={busy || Boolean(configError)} />
+          </label>
+          <label className="field"><span>Kata sandi</span>
+            <input type="password" autoComplete="current-password" value={password} onChange={event => setPassword(event.target.value)} placeholder="Kata sandi" disabled={busy || Boolean(configError)} />
+          </label>
+          <button type="submit" className="login-submit" disabled={busy || Boolean(configError) || !email.trim() || !password}>
+            {busy ? <Loader2 size={18} className="spin" /> : null}<span>Masuk</span>
+          </button>
+        </form>
+
+        <div className="login-divider"><span>atau</span></div>
 
         <button className="login-google" onClick={handleLogin} disabled={busy || Boolean(configError)} aria-busy={busy}>
           {busy ? <Loader2 size={20} className="spin" /> : <GoogleMark />}
@@ -129,7 +160,7 @@ export default function Login({ onSuccess, configError = '' }) {
           <button className="login-cancel" onClick={handleCancel}>Batalkan</button>
         </>}
 
-        <div className="login-note"><ShieldCheck size={16} /><span>Autentikasi dikelola oleh Supabase. Aplikasi tidak menyimpan kata sandi Google.</span></div>
+        <div className="login-note"><ShieldCheck size={16} /><span>Autentikasi dikelola oleh Supabase. Aplikasi tidak menyimpan kata sandi Anda.</span></div>
       </div>
 
       <footer className="login-footer">© {new Date().getFullYear()} Susu Siblek</footer>

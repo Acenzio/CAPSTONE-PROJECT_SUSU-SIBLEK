@@ -69,4 +69,19 @@ export async function signInWithGoogle() {
   return { ok: true, redirected: true };
 }
 
+// Login dengan email dan kata sandi (akun dibuat admin di Supabase > Authentication > Users).
+export async function signInWithPassword(email, password) {
+  if (!supabaseConfigReady || !supabase) {
+    throw new Error('Konfigurasi Supabase belum lengkap. Periksa VITE_SUPABASE_URL dan VITE_SUPABASE_ANON_KEY.');
+  }
+  const { data, error } = await supabase.auth.signInWithPassword({ email: String(email).trim(), password });
+  if (error) {
+    if (/invalid login credentials/i.test(error.message)) throw new Error('Email atau kata sandi salah.');
+    if (/email not confirmed/i.test(error.message)) throw new Error('Email belum dikonfirmasi. Minta admin mengaktifkan akun ini di Supabase.');
+    throw error;
+  }
+  if (!data?.user) throw new Error('Login berhasil diproses, tetapi data pengguna tidak ditemukan.');
+  return { ok: true, user: getUserDisplay(data.user) };
+}
+
 export { getUserDisplay };
